@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Device Control Hub</title>
+<style>
+  :root{
+    --bg:#f2f3f7; --surface:#ffffff; --text:#14151a; --muted:#6b7280;
+    --accent:#4f6bff; --accent-2:#ff6b6b; --border:#e5e7eb; --ok:#22c55e;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --bg:#0f1115; --surface:#1a1d24; --text:#f1f2f5; --muted:#9aa0ab;
+      --border:#2a2e38;
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#0f1115; --surface:#1a1d24; --text:#f1f2f5; --muted:#9aa0ab; --border:#2a2e38;
+  }
+  *{box-sizing:border-box;}
+  html,body{height:100%;margin:0;}
+  body{
+    background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+    user-select:none;
+  }
+  header{
+    padding:16px 18px 10px; position:sticky; top:0; background:var(--bg); z-index:5;
+  }
+  header h1{font-size:20px;margin:0 0 2px;}
+  header p{margin:0;color:var(--muted);font-size:13px;}
+
+  .screen{display:none; padding:0 16px 90px;}
+  .screen.active{display:block;}
+
+  /* Поиск устройств */
+  .device-list{display:flex;flex-direction:column;gap:10px;margin-top:10px;}
+  .device-card{
+    background:var(--surface); border:1px solid var(--border); border-radius:16px;
+    padding:14px; display:flex; align-items:center; gap:12px; cursor:pointer;
+  }
+  .device-icon{
+    width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center;
+    font-size:22px; background:linear-gradient(135deg,var(--accent),#7b93ff); flex-shrink:0;
+  }
+  .device-info{flex:1;}
+  .device-info .name{font-weight:600;font-size:15px;}
+  .device-info .meta{font-size:12.5px;color:var(--muted);}
+  .status-dot{width:9px;height:9px;border-radius:50%;background:var(--ok);}
+  .status-dot.off{background:var(--muted);}
+  .scan-btn{
+    width:100%; margin-top:16px; padding:13px; border:none; border-radius:14px;
+    background:var(--accent); color:#fff; font-size:15px; font-weight:600;
+  }
+
+  /* Нижняя навигация */
+  nav{
+    position:fixed; bottom:0; left:0; right:0; background:var(--surface);
+    border-top:1px solid var(--border); display:flex; padding-bottom:env(safe-area-inset-bottom,0px);
+    z-index:10;
+  }
+  nav button{
+    flex:1; background:none; border:none; padding:10px 2px 8px; color:var(--muted);
+    font-size:11px; display:flex; flex-direction:column; align-items:center; gap:3px;
+  }
+  nav button .ic{font-size:19px;}
+  nav button.active{color:var(--accent);}
+
+  h2.section-title{font-size:16px; margin:14px 0 8px;}
+
+  /* Пульт ТВ */
+  .tv-remote{max-width:300px;margin:10px auto;}
+  .tv-top-row{display:flex;justify-content:space-between;margin-bottom:16px;}
+  .pill-btn{
+    background:var(--surface);border:1px solid var(--border);border-radius:20px;
+    padding:10px 16px;font-size:13px;color:var(--text);
+  }
+  .dpad{
+    width:190px;height:190px;border-radius:50%;background:var(--surface);
+    border:1px solid var(--border); margin:0 auto; position:relative;
+  }
+  .dpad button{
+    position:absolute; background:none; border:none; color:var(--text); font-size:20px;
+  }
+  .dpad .up{top:8px;left:50%;transform:translateX(-50%);}
+  .dpad .down{bottom:8px;left:50%;transform:translateX(-50%);}
+  .dpad .left{left:8px;top:50%;transform:translateY(-50%);}
+  .dpad .right{right:8px;top:50%;transform:translateY(-50%);}
+  .dpad .ok{
+    width:64px;height:64px;border-radius:50%;background:var(--accent);color:#fff;
+    top:50%;left:50%;transform:translate(-50%,-50%);font-weight:700;font-size:14px;
+  }
+  .row-3{display:flex;gap:10px;margin-top:16px;}
+  .row-3 button{flex:1;}
+  .grid-btn{
+    background:var(--surface);border:1px solid var(--border);border-radius:14px;
+    padding:14px 6px;font-size:18px;color:var(--text);
+  }
+  .vol-chan{display:flex;justify-content:space-between;margin-top:16px;gap:14px;}
+  .vc-col{flex:1;background:var(--surface);border:1px solid var(--border);border-radius:16px;
+    display:flex;flex-direction:column;overflow:hidden;}
+  .vc-col button{padding:14px;background:none;border:none;color:var(--text);font-size:18px;}
+  .vc-col button:first-child{border-bottom:1px solid var(--border);}
+  .vc-label{text-align:center;font-size:11px;color:var(--muted);padding:4px 0;}
+
+  /* Пылесос */
+  .model-select{
+    width:100%; padding:12px 14px; border-radius:14px; border:1px solid var(--border);
+    background:var(--surface); color:var(--text); font-size:14.5px; margin-top:4px; appearance:none;
+  }
+  .model-badges{display:flex; gap:6px; margin-top:8px; flex-wrap:wrap;}
+  .badge{
+    font-size:11.5px; padding:4px 10px; border-radius:10px; background:var(--surface);
+    border:1px solid var(--border); color:var(--muted);
+  }
+  .badge.on{color:var(--accent); border-color:var(--accent);}
+  .vac-top{display:flex;gap:10px;margin-top:14px;}
+  .cam-box{
+    flex:1; aspect-ratio:4/3; background:#000; border-radius:16px; display:flex;
+    align-items:center;justify-content:center; color:#9aa0ab; font-size:13px; overflow:hidden;
+  }
+  .vac-actions{display:flex;flex-direction:column;gap:8px;width:84px;}
+  .vac-actions button{
+    padding:10px 4px; border-radius:12px; border:1px solid var(--border); background:var(--surface);
+    color:var(--text); font-size:12px;
+  }
+  .joystick-wrap{
+    width:220px;height:220px;border-radius:50%;background:var(--surface);
+    border:1px solid var(--border); margin:24px auto 10px; position:relative; touch-action:none;
+  }
+  .joystick-knob{
+    width:70px;height:70px;border-radius:50%;background:var(--accent);
+    position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+  }
+  .hint{text-align:center;color:var(--muted);font-size:12px;}
+
+  /* Ноутбук */
+  .pc-layout{display:flex;gap:12px;align-items:flex-start;}
+  .touchpad{
+    flex:1; aspect-ratio:1/1; background:var(--surface); border:1px solid var(--border);
+    border-radius:16px; touch-action:none; position:relative;
+  }
+  .touchpad .dot{position:absolute;top:50%;left:50%;width:6px;height:6px;border-radius:50%;
+    background:var(--accent); transform:translate(-50%,-50%);}
+  .pc-side{display:flex;flex-direction:column;gap:8px;width:56px;}
+  .pc-side .mbtn{
+    flex:1; border-radius:12px; border:1px solid var(--border); background:var(--surface);
+    color:var(--text); font-size:12px; min-height:48px;
+  }
+  .wheel{
+    width:56px;height:140px;border-radius:28px;border:1px solid var(--border);background:var(--surface);
+    display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:11px;
+    writing-mode:vertical-rl; touch-action:none;
+  }
+  .slider-row{margin-top:16px;}
+  .slider-row label{font-size:12.5px;color:var(--muted);display:block;margin-bottom:6px;}
+  input[type=range]{width:100%;}
+  .kb-toggle{
+    width:100%; margin-top:14px; padding:12px; border-radius:12px; border:1px solid var(--border);
+    background:var(--surface); color:var(--text); font-size:14px;
+  }
+
+  /* Телефон */
+  .phone-screen{
+    width:220px; aspect-ratio:9/19; margin:16px auto; border-radius:28px; background:#000;
+    border:6px solid var(--surface); box-shadow:0 0 0 1px var(--border);
+    display:flex;align-items:center;justify-content:center;color:#9aa0ab;font-size:12.5px;
+  }
+  .phone-actions{display:flex;justify-content:center;gap:16px;margin-top:10px;}
+  .circle-btn{
+    width:48px;height:48px;border-radius:50%;background:var(--surface);border:1px solid var(--border);
+    color:var(--text); font-size:16px;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1 id="screen-title">Поиск устройств</h1>
+  <p id="screen-sub">Ноутбуки, пылесосы, ТВ и телефоны в сети</p>
+</header>
+
+<!-- ЭКРАН: ПОИСК -->
+<div class="screen active" id="scr-search">
+  <div class="device-list" id="deviceList"></div>
+  <button class="scan-btn" onclick="rescan()">🔄 Сканировать сеть заново</button>
+</div>
+
+<!-- ЭКРАН: ПЫЛЕСОС -->
+<div class="screen" id="scr-vacuum">
+  <h2 class="section-title">Модель пылесоса</h2>
+  <select id="vacModel" class="model-select"></select>
+  <div class="model-badges" id="vacBadges"></div>
+
+  <h2 class="section-title">Камера и движение</h2>
+  <div class="vac-top">
+    <div class="cam-box" id="camBox">📷 Нет сигнала с камеры</div>
+    <div class="vac-actions">
+      <button>▶️ Старт</button>
+      <button>⏹ Стоп</button>
+      <button>🏠 База</button>
+    </div>
+  </div>
+  <div class="joystick-wrap" id="joyWrap">
+    <div class="joystick-knob" id="joyKnob"></div>
+  </div>
+  <p class="hint">Тяни стик — вперёд/назад + поворот</p>
+</div>
+
+<!-- ЭКРАН: НОУТБУК -->
+<div class="screen" id="scr-pc">
+  <h2 class="section-title">Тачпад</h2>
+  <div class="pc-layout">
+    <div class="touchpad" id="touchpad"><div class="dot"></div></div>
+    <div class="pc-side">
+      <button class="mbtn">ЛКМ</button>
+      <button class="mbtn">ПКМ</button>
+    </div>
+    <div class="wheel" id="wheel">КОЛЕСО</div>
+  </div>
+  <div class="slider-row">
+    <label>Чувствительность / скорость мыши</label>
+    <input type="range" min="1" max="10" value="5">
+  </div>
+  <button class="kb-toggle">⌨️ Открыть клавиатуру</button>
+</div>
+
+<!-- ЭКРАН: ТЕЛЕФОН -->
+<div class="screen" id="scr-phone">
+  <h2 class="section-title">Трансляция экрана</h2>
+  <div class="phone-screen">📱 Экран не подключён</div>
+  <div class="phone-actions">
+    <button class="circle-btn">◀</button>
+    <button class="circle-btn">⏺</button>
+    <button class="circle-btn">⏹</button>
+    <button class="circle-btn">▦</button>
+  </div>
+  <p class="hint">Касания на экране выше передаются на телефон</p>
+</div>
+
+<!-- ЭКРАН: ТЕЛЕВИЗОР -->
+<div class="screen" id="scr-tv">
+  <div class="tv-remote">
+    <div class="tv-top-row">
+      <button class="pill-btn">⏻ Вкл/Выкл</button>
+      <button class="pill-btn">☰ Быстрый доступ</button>
+    </div>
+    <div class="dpad">
+      <button class="up">▲</button>
+      <button class="left">◀</button>
+      <button class="ok">OK</button>
+      <button class="right">▶</button>
+      <button class="down">▼</button>
+    </div>
+    <div class="row-3">
+      <button class="grid-btn" style="font-size:14px;">Меню</button>
+      <button class="grid-btn" style="font-size:14px;">Назад</button>
+      <button class="grid-btn" style="font-size:14px;">⌨️</button>
+    </div>
+    <div class="vol-chan">
+      <div class="vc-col">
+        <button>🔊 +</button>
+        <button>🔉 −</button>
+        <div class="vc-label">Громкость</div>
+      </div>
+      <div class="vc-col">
+        <button>CH+</button>
+        <button>CH−</button>
+        <div class="vc-label">Каналы</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<nav>
+  <button class="active" data-scr="search" data-title="Поиск устройств" data-sub="Ноутбуки, пылесосы, ТВ и телефоны в сети">
+    <span class="ic">🔍</span>Поиск</button>
+  <button data-scr="vacuum" data-title="Робот-пылесос" data-sub="Движение, камера, старт/стоп">
+    <span class="ic">🧹</span>Пылесос</button>
+  <button data-scr="pc" data-title="Ноутбук" data-sub="Тачпад, кнопки мыши, клавиатура">
+    <span class="ic">💻</span>ПК</button>
+  <button data-scr="phone" data-title="Телефон" data-sub="Трансляция и управление экраном">
+    <span class="ic">📱</span>Телефон</button>
+  <button data-scr="tv" data-title="Телевизор" data-sub="Пульт: стрелки, меню, громкость, каналы">
+    <span class="ic">📺</span>ТВ</button>
+</nav>
+
+<script>
+  const devices = [
+    {icon:"💻", name:"Ноутбук — ASUS-WORK", meta:"192.168.1.12 · агент не установлен", online:false},
+    {icon:"🧹", name:"Робот-пылесос — Гостиная", meta:"192.168.1.34 · камера есть", online:true},
+    {icon:"📺", name:"Телевизор — Samsung TV", meta:"192.168.1.5 · webOS/Tizen", online:true},
+    {icon:"📱", name:"Телефон — Pixel 7", meta:"требуется агент на телефоне", online:false},
+  ];
+  function renderDevices(){
+    const list = document.getElementById('deviceList');
+    list.innerHTML = devices.map(d => `
+      <div class="device-card">
+        <div class="device-icon">${d.icon}</div>
+        <div class="device-info">
+          <div class="name">${d.name}</div>
+          <div class="meta">${d.meta}</div>
+        </div>
+        <div class="status-dot ${d.online?'':'off'}"></div>
+      </div>`).join('');
+  }
+  function rescan(){ renderDevices(); }
+  renderDevices();
+
+  // навигация
+  document.querySelectorAll('nav button').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      document.querySelectorAll('nav button').forEach(b=>b.classList.remove('active'));
+      btn.classList.add('active');
+      document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));
+      document.getElementById('scr-'+btn.dataset.scr).classList.add('active');
+      document.getElementById('screen-title').textContent = btn.dataset.title;
+      document.getElementById('screen-sub').textContent = btn.dataset.sub;
+    });
+  });
+
+  // выбор модели пылесоса
+  const vacuumModels = [
+    {id:"xiaomi-s10", name:"Xiaomi Robot Vacuum S10", camera:false, mop:true, maxSpeed:"средняя"},
+    {id:"roborock-q7max", name:"Roborock Q7 Max+", camera:false, mop:true, maxSpeed:"высокая"},
+    {id:"roborock-s8pro", name:"Roborock S8 Pro Ultra", camera:true, mop:true, maxSpeed:"высокая"},
+    {id:"irobot-j7", name:"iRobot Roomba j7+", camera:true, mop:false, maxSpeed:"средняя"},
+    {id:"dreame-l10s", name:"Dreame L10s Ultra", camera:true, mop:true, maxSpeed:"высокая"},
+    {id:"ecovacs-x1", name:"Ecovacs Deebot X1 Omni", camera:true, mop:true, maxSpeed:"очень высокая"},
+  ];
+  const vacSelect = document.getElementById('vacModel');
+  vacSelect.innerHTML = vacuumModels.map(m => `<option value="${m.id}">${m.name}</option>`).join('');
+
+  function applyVacModel(id){
+    const m = vacuumModels.find(x=>x.id===id) || vacuumModels[0];
+    document.getElementById('vacBadges').innerHTML = `
+      <span class="badge ${m.camera?'on':''}">${m.camera?'📷 Камера есть':'📷 Без камеры'}</span>
+      <span class="badge ${m.mop?'on':''}">${m.mop?'💧 Есть швабра':'🧹 Только пыль'}</span>
+      <span class="badge">⚡ Скорость: ${m.maxSpeed}</span>`;
+    const camBox = document.getElementById('camBox');
+    camBox.textContent = m.camera ? "📷 Нет сигнала с камеры" : "🚫 У этой модели нет камеры";
+    // здесь подключение к реальному API выбранной модели (Xiaomi/Roborock/iRobot/Ecovacs — у каждого свой)
+  }
+  vacSelect.addEventListener('change', e => applyVacModel(e.target.value));
+  applyVacModel(vacuumModels[0].id);
+
+  // джойстик пылесоса
+  (function(){
+    const wrap = document.getElementById('joyWrap');
+    const knob = document.getElementById('joyKnob');
+    let dragging=false;
+    const max = 70;
+    function setKnob(x,y){ knob.style.transform = `translate(calc(-50% + ${x}px), calc(-50% + ${y}px))`; }
+    function handle(e){
+      const rect = wrap.getBoundingClientRect();
+      const cx = rect.left+rect.width/2, cy = rect.top+rect.height/2;
+      const t = e.touches ? e.touches[0] : e;
+      let dx = t.clientX-cx, dy = t.clientY-cy;
+      const dist = Math.min(Math.hypot(dx,dy), max);
+      const ang = Math.atan2(dy,dx);
+      setKnob(Math.cos(ang)*dist, Math.sin(ang)*dist);
+      // здесь отправка команды движения на агент пылесоса, напр. sendCmd({cmd:'move', dx, dy})
+    }
+    wrap.addEventListener('pointerdown', e=>{dragging=true; handle(e);});
+    window.addEventListener('pointermove', e=>{if(dragging) handle(e);});
+    window.addEventListener('pointerup', ()=>{dragging=false; setKnob(0,0);});
+  })();
+
+  // тачпад ноутбука (условная визуализация курсора)
+  (function(){
+    const pad = document.getElementById('touchpad');
+    const dot = pad.querySelector('.dot');
+    let x=50,y=50;
+    pad.addEventListener('pointermove', e=>{
+      if(e.buttons!==1) return;
+      const rect = pad.getBoundingClientRect();
+      x = ((e.clientX-rect.left)/rect.width)*100;
+      y = ((e.clientY-rect.top)/rect.height)*100;
+      dot.style.left = x+'%'; dot.style.top = y+'%';
+      // здесь отправка относительного смещения мыши на ПК-агент
+    });
+  })();
+</script>
+</body>
+</html>
