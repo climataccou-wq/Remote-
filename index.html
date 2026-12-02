@@ -384,5 +384,131 @@
     });
   })();
 </script>
+<script>
+// ===== Реальные подключения =====
+(function(){
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const cfg=JSON.parse(localStorage.getItem('dch')||'{}'), st={}, ws={}, pend={}; let nid=0, found=[], lastUrl=null;
+const save=()=>localStorage.setItem('dch',JSON.stringify(cfg));
+const get=(k,f)=>(cfg[k]&&cfg[k][f])||'';
+
+// мост к Java: результат приходит в window.onNative(id, json)
+window.onNative=(id,r)=>{if(pend[id]){pend[id](r);delete pend[id];}};
+const native=(fn,...a)=>new Promise(res=>{
+  if(!window.Native)return res({error:'нет Android-моста'});
+  const id='n'+(++nid); pend[id]=res; Native[fn](id,...a);
+});
+const miio=(m,p=[])=>native('miio',get('vac','ip'),get('vac','token'),m,JSON.stringify(p));
+const wsOpen=url=>new Promise((ok,no)=>{
+  const w=new WebSocket(url), t=setTimeout(()=>{w.close();no();},4000);
+  w.onopen=()=>{clearTimeout(t);ok(w);}; w.onerror=()=>{clearTimeout(t);no();};
+});
+const send=(k,o)=>{const w=ws[k]; if(w&&w.readyState===1) w.send(JSON.stringify(o));};
+
+// ===== список устройств =====
+const T={pc:['💻','Ноутбук (агент)'],tv:['📺','Samsung TV'],vac:['🧹','Пылесос (miIO)'],phone:['📱','Телефон (ADB через агент)']};
+devices.length=0;
+window.renderDevices=()=>{
+  $('#deviceList').innerHTML=Object.keys(T).map(k=>`<div class="device-card"><div class="device-icon">${T[k][0]}</div>
+    <div class="device-info"><div class="name">${T[k][1]}</div><div class="meta">${get(k,'ip')||'не настроено'}${st[k]?' · подключено':''}</div></div>
+    <div class="status-dot ${st[k]?'':'off'}"></div></div>`).join('')
+  + found.map(f=>`<div class="device-card"><div class="device-icon">🔎</div><div class="device-info"><div class="name">${f.ip}</div><div class="meta">${f.kind}</div></div></div>`).join('');
+};
+
+// ===== форма настроек =====
+const F=[['pc','ip','IP ноутбука'],['pc','token','Токен агента'],['tv','ip','IP телевизора Samsung'],
+         ['vac','ip','IP пылесоса'],['vac','token','Токен пылесоса (32 hex, из Mi Home)'],['phone','ip','Телефон, напр. 192.168.1.20:5555']];
+$('#scr-search').insertAdjacentHTML('beforeend','<div class="device-list" style="margin-top:14px">'+
+  F.map(([k,f,p])=>`<input class="model-select" data-k="${k}" data-f="${f}" placeholder="${p}" value="${get(k,f)}">`).join('')+
+  '<button class="scan-btn" id="connBtn">🔌 Подключиться</button></div>');
+const readForm=()=>{$$('[data-k]').forEach(i=>{(cfg[i.dataset.k]=cfg[i.dataset.k]||{})[i.dataset.f]=i.value.trim();});save();};
+
+// ===== подключение =====
+function onPc(e){
+  if(e.data instanceof Blob){ if(lastUrl)URL.revokeObjectURL(lastUrl); lastUrl=URL.createObjectURL(e.data); $('#pimg').src=lastUrl; return; }
+  const m=JSON.parse(e.data);
+  if(m.adb) st.phone=m.ok;
+  else { st.pc=m.ok; if(m.ok&&get('phone','ip')) send('pc',{cmd:'adb_connect',addr:get('phone','ip')}); }
+  renderDevices();
+}
+async function connect(){
+  readForm();
+  if(get('pc','ip')) try{
+    const w=await wsOpen(`ws://${get('pc','ip')}:8765`); ws.pc=w; w.onmessage=onPc;
+    w.onclose=()=>{st.pc=st.phone=false;renderDevices();};
+    w.send(JSON.stringify({cmd:'auth',token:get('pc','token')}));
+  }catch{ st.pc=false; }
+  if(get('tv','ip')) try{
+    // при первом подключении ТВ покажет запрос "Разрешить" — подтвердите на экране
+    const w=await wsOpen(`ws://${get('tv','ip')}:8001/api/v2/channels/samsung.remote.control?name=${btoa('DeviceHub')}`);
+    ws.tv=w; st.tv=true; w.onclose=()=>{st.tv=false;renderDevices();};
+  }catch{ st.tv=false; }
+  if(get('vac','ip')&&get('vac','token')){ const r=await miio('get_status'); st.vac=!!(r&&r.result); }
+  renderDevices();
+}
+$('#connBtn').onclick=connect;
+
+// ===== поиск в сети =====
+window.rescan=async()=>{
+  const r=await native('ssdp');
+  found=(Array.isArray(r)?r:[]).map(x=>({ip:x.ip,
+    kind:x.info==='MIIO'?'miIO — вероятно пылесос (нужен токен)':/samsung/i.test(x.info)?'Samsung TV':'UPnP-устройство'}));
+  found.forEach(f=>{
+    const k=f.kind.startsWith('miIO')?'vac':f.kind==='Samsung TV'?'tv':null;
+    if(k&&!get(k,'ip')){cfg[k]=cfg[k]||{};cfg[k].ip=f.ip;}
+  });
+  save(); $$('[data-k]').forEach(i=>i.value=get(i.dataset.k,i.dataset.f)); renderDevices();
+};
+
+// ===== ТВ Samsung =====
+const keys=['KEY_POWER','KEY_HOME','KEY_UP','KEY_LEFT','KEY_ENTER','KEY_RIGHT','KEY_DOWN','KEY_MENU','KEY_RETURN',null,
+            'KEY_VOLUP','KEY_VOLDOWN','KEY_CHUP','KEY_CHDOWN'];
+$$('#scr-tv button').forEach((b,i)=>b.onclick=()=>{
+  if(keys[i]) send('tv',{method:'ms.remote.control',params:{Cmd:'Click',DataOfCmd:keys[i],Option:'false',TypeOfRemote:'SendRemoteKey'}});
+  else { const t=prompt('Текст для ТВ'); if(t) send('tv',{method:'ms.remote.control',params:{Cmd:btoa(unescape(encodeURIComponent(t))),DataOfCmd:'base64',TypeOfRemote:'SendInputString'}}); }
+});
+
+// ===== пылесос =====
+$$('.vac-actions button').forEach((b,i)=>b.onclick=()=>miio(['app_start','app_stop','app_charge'][i]));
+(function(){
+  const jw=$('#joyWrap'); let rc=0,seq=0,last=0;
+  jw.addEventListener('pointerdown',()=>{rc=1;miio('app_rc_start');});
+  window.addEventListener('pointermove',e=>{
+    if(!rc||Date.now()-last<250)return; last=Date.now();
+    const r=jw.getBoundingClientRect(), cl=v=>Math.max(-70,Math.min(70,v));
+    const dx=cl(e.clientX-r.left-r.width/2), dy=cl(e.clientY-r.top-r.height/2);
+    miio('app_rc_move',[{omega:+(-dx/70*3).toFixed(2),velocity:+(-dy/70*0.29).toFixed(2),seqnum:++seq,duration:300}]);
+  });
+  window.addEventListener('pointerup',()=>{if(rc){rc=0;miio('app_rc_end');}});
+})();
+
+// ===== ноутбук =====
+(function(){
+  const pad=$('#touchpad'); let lx=0,ly=0;
+  pad.addEventListener('pointerdown',e=>{lx=e.clientX;ly=e.clientY;});
+  pad.addEventListener('pointermove',e=>{
+    if(e.buttons!==1)return; const s=+$('input[type=range]').value/2.5;
+    send('pc',{cmd:'move',dx:Math.round((e.clientX-lx)*s),dy:Math.round((e.clientY-ly)*s)}); lx=e.clientX; ly=e.clientY;
+  });
+  $$('.mbtn').forEach((b,i)=>b.onclick=()=>send('pc',{cmd:'click',btn:i?'right':'left'}));
+  const wh=$('#wheel'); let wy=0;
+  wh.addEventListener('pointerdown',e=>{wy=e.clientY;});
+  wh.addEventListener('pointermove',e=>{if(e.buttons!==1)return;send('pc',{cmd:'scroll',dy:Math.round((e.clientY-wy)/4)});wy=e.clientY;});
+  $('.kb-toggle').onclick=()=>{const t=prompt('Текст для ввода на ноутбуке'); if(t) send('pc',{cmd:'type',text:t});};
+})();
+
+// ===== телефон (через ADB на агенте) =====
+(function(){
+  const ps=$('.phone-screen'); ps.innerHTML='<img id="pimg" style="width:100%;height:100%;object-fit:contain" alt="">';
+  ps.addEventListener('pointerdown',e=>{const r=ps.getBoundingClientRect();
+    send('pc',{cmd:'tap',x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height});});
+  $$('.circle-btn').forEach((b,i)=>b.onclick=()=>send('pc',{cmd:'key',code:[4,3,26,187][i]}));
+  setInterval(()=>{if(st.phone&&$('#scr-phone').classList.contains('active'))send('pc',{cmd:'screen'});},1000);
+})();
+
+renderDevices();
+if(get('pc','ip')||get('tv','ip')||get('vac','ip')) connect();
+})();
+</script>
 </body>
 </html>
